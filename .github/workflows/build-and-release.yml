@@ -2,9 +2,9 @@ name: Build and Release bsky-desktop
 
 on:
   push:
-    branches: [$default-branch]
+    branches: [main]
   pull_request:
-    branches: [$default-branch]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -203,10 +203,36 @@ jobs:
             dist/latest*.yml
             dist/sha256sum.txt
 
+  # Pushes and pull requests build as a check; only a version without a release yet gets
+  # released, so a push never replaces the files of a published release
+  check-release:
+    name: Check for an existing release
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    outputs:
+      exists: ${{ steps.check.outputs.exists }}
+    steps:
+      - name: Checkout git repo
+        uses: actions/checkout@v4
+
+      - name: Look up the release for this version
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if gh release view "v$version" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            echo "v$version is already released, not releasing again"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
     name: Create Release
     runs-on: ubuntu-latest
-    needs: [build-linux, build-windows, build-macos]
+    needs: [build-linux, build-windows, build-macos, check-release]
+    if: needs.check-release.outputs.exists == 'false'
     outputs:
       version_tag: ${{ steps.version.outputs.version }}
     env:

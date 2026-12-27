@@ -1,0 +1,45 @@
+name: Publish to AUR
+
+# Run by hand (Actions > Publish to AUR > Run workflow) to point the AUR package at a release,
+# e.g. when the release was made outside build-and-release.yml. The PKGBUILD downloads the
+# newest release's AppImage and checksum itself, so only pkgver changes here.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, without the v (empty: the version in package.json)"
+        required: false
+        default: ""
+
+jobs:
+  aur:
+    name: Publish to AUR
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout git repo
+        uses: actions/checkout@v4
+
+      - name: Set the package version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-$(node -p "require('./package.json').version")}"
+          if ! gh release view "v$version" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            echo "There is no v$version release to publish" >&2
+            exit 1
+          fi
+          sed -i "s/^pkgver=.*$/pkgver=$version/" ./build/arch-pkg/PKGBUILD
+          grep '^pkgver=' ./build/arch-pkg/PKGBUILD
+
+      - name: Publish AUR package
+        uses: KSXGitHub/github-actions-deploy-aur@v3.0.1
+        with:
+          pkgname: bskydesktop
+          pkgbuild: ./build/arch-pkg/PKGBUILD
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: New Version
+          ssh_keyscan_types: rsa,ecdsa,ed25519
