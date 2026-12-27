@@ -472,34 +472,32 @@ function createWindow() {
   mainWindow.on("enter-full-screen", () => setTimeout(updateViewBounds, 50));
   mainWindow.on("leave-full-screen", () => setTimeout(updateViewBounds, 50));
 
-  // Sample the page background at its top-left/top-right corners for the titlebar strip
-  // behind PageView's rounded top corners (see updateViewBounds).
+  // Paint the titlebar strip behind PageView's rounded top corners (see updateViewBounds)
+  // with the page's colors at its top-left/top-right corners. Read from what is actually
+  // rendered, so the page's scrollbar, dialogs dimming the page and the like are included,
+  // which the page's CSS can't tell us.
   let seamColors = null;
-  function syncSeamColors() {
+  async function syncSeamColors() {
     if (process.platform !== 'linux') return;
-    PageView.webContents.executeJavaScript(`(() => {
-      // Composite the (often translucent) backgrounds stacked at a point into one opaque color
-      const bgAt = (x, y) => {
-        const layers = [];
-        for (let el = document.elementFromPoint(x, y); el; el = el.parentElement) {
-          const m = getComputedStyle(el).backgroundColor.match(/[\\d.]+/g);
-          if (!m) continue;
-          const [r, g, b, a = 1] = m.map(Number);
-          if (a > 0) layers.push([r, g, b, a]);
-          if (a >= 1) break;
-        }
-        let out = matchMedia('(prefers-color-scheme: dark)').matches ? [0, 0, 0] : [255, 255, 255];
-        for (const [r, g, b, a] of layers.reverse()) {
-          out = [r * a + out[0] * (1 - a), g * a + out[1] * (1 - a), b * a + out[2] * (1 - a)];
-        }
-        return 'rgb(' + out.map(Math.round).join(', ') + ')';
+    try {
+      const { width } = PageView.getBounds();
+      if (width < 4) return;
+      const image = await PageView.webContents.capturePage({ x: 0, y: 0, width, height: 2 });
+      const size = image.getSize();
+      if (size.width < 4 || size.height < 2) return;
+      const bitmap = image.toBitmap(); // BGRA
+      const pixel = (x) => {
+        const i = (size.width + x) * 4; // second row
+        return `rgb(${bitmap[i + 2]}, ${bitmap[i + 1]}, ${bitmap[i]})`;
       };
-      return [bgAt(1, 1), bgAt(innerWidth - 2, 1)];
-    })()`).then(([left, right]) => {
+      const left = pixel(1);
+      const right = pixel(size.width - 2);
       if (seamColors === `${left} ${right}`) return;
       seamColors = `${left} ${right}`;
       titlebarWindow.webContents.send('titlebar:setSeamColors', left, right);
-    }).catch((err) => logger.debug(`Could not sample page colors: ${err.message}`));
+    } catch (err) {
+      logger.debug(`Could not sample page colors: ${err.message}`);
+    }
   }
   // The page's colors at its top edge change after load (dialogs dimming the page, theme
   // switches, headers), and a stale strip shows the rounded corners, so keep sampling while
