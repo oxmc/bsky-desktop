@@ -335,5 +335,6 @@ builder.build({
     addZipsToUpdateInfo(result);
 }).catch(error => {
     console.error("Build failed:", error);
-    process.exitCode = 1;
+    // exitCode alone gets reset to 0 somewhere in electron-builder's cleanup
+    process.exit(1);
 });

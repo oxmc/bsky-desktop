@@ -18,7 +18,7 @@
     "license": "AGPL-3.0-only",
     "devDependencies": {
         "electron": "^43.0.0",
-        "electron-builder": "^26.8.1"
+        "electron-builder": "^26.18.1"
     },
     "dependencies": {
         "@electron/asar": "^3.4.1",
@@ -26,16 +26,16 @@
         "@oxmc/node-smbios": "^1.0.1",
         "adm-zip": "^0.5.12",
         "axios": "^1.8.2",
+        "electron-performance": "git+https://git.oxmc.me/oxmc/electron-performance.git",
         "electron-updater": "^6.6.2",
+        "js-yaml": "^4.1.0",
         "less": "^4.2.1",
         "log4js": "^6.9.1",
         "node-notifier": "^10.0.0",
         "semver": "^7.6.3",
         "stylus": "^0.64.0",
         "usercss-meta": "^0.12.0",
-        "v8-compile-cache": "^2.3.0",
-        "electron-performance": "git+https://git.oxmc.me/oxmc/electron-performance.git",
-        "js-yaml": "^4.1.0"
+        "v8-compile-cache": "^2.3.0"
     },
     "optionalDependencies": {
         "winreg": "^1.2.5"
