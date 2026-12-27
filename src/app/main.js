@@ -375,16 +375,26 @@ function createWindow() {
   mainWindow.setMenu(null);
 
   // Rounded corners like GTK/libadwaita on Linux (Windows 11 and macOS round natively):
-  // rounded when floating, square when maximized or fullscreen. setBorderRadius only takes
-  // one radius for all four corners, so the titlebar view is made taller and PageView,
-  // stacked above it, covers its rounded bottom. PageView's own rounded top corners then
-  // show that hidden strip, which syncSeamColors paints the page's background so the seam
-  // between them looks square.
+  // rounded when floating, square when maximized or fullscreen. Both views are
+  // transparent where the corners are cut, so the desktop shows through the window.
+  //
+  // The titlebar rounds its own top corners in CSS (preload-titlebar.js). Our own pages in
+  // PageView (file://, e.g. the offline page) round only their bottom corners in CSS
+  // (syncCornerCss), so the seam with the titlebar is truly square. A remote page can't be
+  // restyled reliably, so there PageView uses setBorderRadius, which rounds all four
+  // corners: the titlebar view is made `radius` taller, PageView covers that strip, and
+  // its rounded top corners show the strip, which syncSeamColors paints the page's
+  // background so the seam looks square.
   const windowCornerRadius = 12;
   function currentCornerRadius() {
     if (process.platform !== 'linux') return 0;
     return mainWindow.isMaximized() || mainWindow.isFullScreen() ? 0 : windowCornerRadius;
   }
+  function pageIsOurs() {
+    return /^(app|file):/.test(PageView.webContents.getURL());
+  }
+  if (process.platform === 'linux') titlebarWindow.setBackgroundColor('#00000000');
+  let pageCornersInCss = null;
 
   const titleBarHeight = 30;
   function updateViewBounds() {
@@ -396,17 +406,22 @@ function createWindow() {
     const titleBarOffset = process.platform === 'darwin' ? titleBarHeight - 2 : titleBarHeight;
     const pageViewHeight = Math.max(0, contentHeight - titleBarOffset);
     const radius = currentCornerRadius();
+    const cssCorners = pageIsOurs();
 
-    titlebarWindow.setBorderRadius(radius);
-    PageView.setBorderRadius(radius);
+    titlebarWindow.webContents.send('titlebar:setCornerRadius', radius);
+    syncCornerCss(cssCorners ? radius : 0);
+    PageView.setBorderRadius(cssCorners ? 0 : radius);
+    if (process.platform === 'linux' && cssCorners !== pageCornersInCss) {
+      pageCornersInCss = cssCorners;
+      PageView.setBackgroundColor(cssCorners ? '#00000000' : '#ffffff');
+    }
 
     titlebarWindow.setBounds({
       x: 0,
       y: 0,
       width: contentWidth,
-      // 2x radius: the strip behind PageView's rounded top corners must itself sit above
-      // this view's own rounded bottom corners, or both cut-outs overlap and show through
-      height: titleBarHeight + radius * 2,
+      // Remote page: the strip behind PageView's rounded top corners
+      height: titleBarHeight + (cssCorners ? 0 : radius),
     });
 
     PageView.setBounds({
@@ -416,6 +431,37 @@ function createWindow() {
       height: pageViewHeight,
     });
   }
+
+  // Our pages: clip <body> to rounded bottom corners. A clip on <html> wouldn't cut the
+  // page background, which is painted on the canvas outside it; and <html> needs a
+  // (practically invisible) background of its own, or <body>'s background moves to the
+  // canvas too. clip-path, unlike overflow, also clips position: fixed elements.
+  let cornerCssKey = null;
+  let cornerCssRadius = null;
+  async function syncCornerCss(radius) {
+    if (process.platform !== 'linux' || radius === cornerCssRadius) return;
+    cornerCssRadius = radius;
+    try {
+      if (cornerCssKey) await PageView.webContents.removeInsertedCSS(cornerCssKey);
+      cornerCssKey = null;
+      if (radius > 0) {
+        cornerCssKey = await PageView.webContents.insertCSS(`
+          html { background: rgba(0, 0, 0, 0.004) !important; }
+          body { clip-path: inset(0 round 0 0 ${radius}px ${radius}px); }
+        `);
+      }
+    } catch (err) {
+      logger.debug(`Could not update corner CSS: ${err.message}`);
+    }
+  }
+  // The titlebar may have missed the radius sent before it loaded
+  titlebarWindow.webContents.on('did-finish-load', updateViewBounds);
+  // Inserted CSS doesn't survive a navigation; dom-ready is the earliest it can go in
+  PageView.webContents.on('dom-ready', () => {
+    cornerCssKey = null;
+    cornerCssRadius = null;
+    updateViewBounds();
+  });
 
   // Basic resize
   mainWindow.on("resize", updateViewBounds);
@@ -643,10 +689,12 @@ function handleDeeplink(commandLine) {
   let uri;
 
   try {
-    // Extract the last element in the array
-    uri = commandLine.pop();
+    // Chromium may add arguments after the link, so look for it (without changing
+    // commandLine, which can be process.argv)
+    const schemes = [].concat(global.appInfo.deeplink).map((scheme) => `${scheme}://`);
+    uri = commandLine.find((arg) => schemes.some((scheme) => arg.startsWith(scheme))) || '';
 
-    if (uri.startsWith(`${global.appInfo.deeplink}://`)) {
+    if (uri) {
       logger.debug(`[DEEPLINK] Found URI: ${uri}`);
       uri = uri.split('/');
     } else {
@@ -838,7 +886,7 @@ app.whenReady().then(async () => {
     } else {
       logger.warn("SafeStorage is not available, encryption will not be used.");
       global.safeStorage = require('./module/safeStorage');
-    };
+    }
 
     // Create persistent session for the app:
     global.ses = session.fromPath(path.join(global.paths.data, 'session'), {

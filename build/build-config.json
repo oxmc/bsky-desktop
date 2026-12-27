@@ -8,6 +8,11 @@
     ],
     "removePackageScripts": true,
     "mac": {
+        "hardenedRuntime": true,
+        "gatekeeperAssess": false,
+        "entitlements": "build/entitlements.mac.plist",
+        "entitlementsInherit": "build/entitlements.mac.inherit.plist",
+        "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/{node-notifier/vendor,@oxmc/node-smbios/lib}/**",
         "target": [
             "dmg",
             "zip"

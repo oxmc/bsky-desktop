@@ -1,7 +1,10 @@
 const { autoUpdater } = require('electron-updater');
 const { app, shell } = require('electron');
 const log4js = require('log4js');
+const { spawn } = require('child_process');
+const fs = require('fs');
 const os = require('os');
+const path = require('path');
 const packageJson = require('../../../../package.json');
 const { getInstallType } = require('./installType');
 const zipUpdater = require('./zipUpdater');
@@ -227,12 +230,65 @@ async function downloadUpdate() {
     }
 }
 
+// Starts `target` once this process has exited. electron-updater's own restart on Linux
+// (app.relaunch for deb/rpm, spawning the new AppImage right away) can start the new
+// version while this one still holds the single-instance lock, and the new one then quits
+// at once, leaving no app running. A detached script waits for this process to be gone.
+function relaunchAfterExit(target, args = process.argv.slice(1)) {
+    fs.mkdirSync(_tempDir, { recursive: true });
+    const script = path.join(_tempDir, 'relaunch.sh');
+    fs.writeFileSync(script, [
+        '#!/bin/sh',
+        '# $1 = pid to wait for, $2 = program to start, rest = its arguments',
+        'pid="$1"; target="$2"; shift 2',
+        '# give up after 60 s rather than start a second copy next to a hung one',
+        'i=0',
+        'while kill -0 "$pid" 2>/dev/null; do',
+        '  i=$((i + 1)); [ "$i" -gt 300 ] && exit 1',
+        '  sleep 0.2',
+        'done',
+        'exec "$target" "$@"',
+        '',
+    ].join('\n'), { mode: 0o755 });
+    // AppImage-only variables would make a deb/rpm launch think it is an AppImage
+    const env = { ...process.env };
+    if (installType !== 'appimage') for (const name of ['APPIMAGE', 'APPDIR', 'ARGV0', 'OWD']) delete env[name];
+    spawn('/bin/sh', [script, String(process.pid), target, ...args], { detached: true, stdio: 'ignore', env }).unref();
+    logger.log(`Will start ${target} once this process exits`);
+}
+
+// Linux packages: install now (pkexec dpkg/rpm, or the AppImage swap), then quit and let
+// relaunchAfterExit start the installed version
+function installLinuxPackage() {
+    let target = installType === 'appimage' ? process.env.APPIMAGE : process.execPath;
+    const onRenamed = (file) => { target = file; };
+    autoUpdater.once('appimage-filename-updated', onRenamed);
+    const installed = autoUpdater.install(true, false);
+    autoUpdater.removeListener('appimage-filename-updated', onRenamed);
+
+    if (!installed) {
+        logger.error('Update install failed (or the password prompt was cancelled)');
+        if (global.isUpdating) {
+            // Startup is waiting on the update: restart into the version that is still installed
+            notifySplash('Update failed', 'Restarting...');
+            relaunchAfterExit(process.execPath);
+            app.quit();
+        } else {
+            notifyPage('Update failed', 'The update could not be installed');
+        }
+        return;
+    }
+    relaunchAfterExit(target);
+    app.quit();
+}
+
 function quitAndInstall() {
     if (useZipUpdater) {
         if (_zipStaging) zipUpdater.install(_zipStaging, _tempDir);
         else logger.warn('quitAndInstall called with no downloaded zip update');
         return;
     }
+    if (process.platform === 'linux') return installLinuxPackage();
     // silent (no installer UI), and start the new version afterwards
     autoUpdater.quitAndInstall(true, true);
 }
