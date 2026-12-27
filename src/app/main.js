@@ -474,6 +474,7 @@ function createWindow() {
 
   // Sample the page background at its top-left/top-right corners for the titlebar strip
   // behind PageView's rounded top corners (see updateViewBounds).
+  let seamColors = null;
   function syncSeamColors() {
     if (process.platform !== 'linux') return;
     PageView.webContents.executeJavaScript(`(() => {
@@ -495,9 +496,19 @@ function createWindow() {
       };
       return [bgAt(1, 1), bgAt(innerWidth - 2, 1)];
     })()`).then(([left, right]) => {
+      if (seamColors === `${left} ${right}`) return;
+      seamColors = `${left} ${right}`;
       titlebarWindow.webContents.send('titlebar:setSeamColors', left, right);
     }).catch((err) => logger.debug(`Could not sample page colors: ${err.message}`));
   }
+  // The page's colors at its top edge change after load (dialogs dimming the page, theme
+  // switches, headers), and a stale strip shows the rounded corners, so keep sampling while
+  // the strip is visible: window shown and floating, a remote page in PageView
+  setInterval(() => {
+    if (mainWindow.isDestroyed() || PageView.webContents.isDestroyed()) return;
+    if (!mainWindow.isVisible() || mainWindow.isMinimized() || !currentCornerRadius() || pageIsOurs()) return;
+    syncSeamColors();
+  }, 300);
   PageView.webContents.on('did-finish-load', syncSeamColors);
   PageView.webContents.on('did-navigate-in-page', syncSeamColors);
   nativeTheme.on('updated', () => setTimeout(syncSeamColors, 500));
